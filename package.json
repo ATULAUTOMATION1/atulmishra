@@ -1,0 +1,32 @@
+{
+  "name": "atul-automation",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI Automation Marketing Agency Platform - CRM, WhatsApp Automation, Chatbot, Sentiment Analysis",
+  "author": "AtulAutomation",
+  "license": "MIT",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "turbo run dev",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "test": "turbo run test",
+    "clean": "turbo run clean && rm -rf node_modules",
+    "db:migrate": "turbo run db:migrate --filter=api",
+    "db:generate": "turbo run db:generate --filter=api",
+    "format": "prettier --write \"**/*.{ts,tsx,js,jsx,json,md}\""
+  },
+  "devDependencies": {
+    "@types/node": "^20.10.0",
+    "prettier": "^3.1.0",
+    "turbo": "^1.11.0",
+    "typescript": "^5.3.0"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "packageManager": "npm@10.2.0"
+}

@@ -1,0 +1,590 @@
+// Prisma schema for AtulAutomation Platform
+// Multi-tenant SaaS architecture
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ============================================
+// User & Organization Models
+// ============================================
+
+model User {
+  id              String   @id @default(uuid())
+  email           String   @unique
+  passwordHash    String
+  firstName       String
+  lastName        String
+  avatarUrl       String?
+  isEmailVerified Boolean  @default(false)
+  lastLoginAt     DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relations
+  memberships       OrganizationMembership[]
+  assignedContacts  Contact[]    @relation("AssignedContacts")
+  assignedConvos    Conversation[] @relation("AssignedConversations")
+  sentMessages      Message[]
+  activities        ContactActivity[]
+  
+  @@map("users")
+}
+
+model Organization {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  logoUrl   String?
+  planType  PlanType @default(FREE)
+  settings  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  memberships      OrganizationMembership[]
+  contacts         Contact[]
+  tags             ContactTag[]
+  conversations    Conversation[]
+  chatbotFlows     ChatbotFlow[]
+  whatsappAccounts WhatsAppAccount[]
+  templates        WhatsAppTemplate[]
+  sentimentConfigs SentimentConfig[]
+  sentimentReports SentimentReport[]
+  broadcasts       Broadcast[]
+
+  @@map("organizations")
+}
+
+model OrganizationMembership {
+  id             String   @id @default(uuid())
+  userId         String
+  organizationId String
+  role           UserRole @default(AGENT)
+  permissions    Json     @default("{}")
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, organizationId])
+  @@map("organization_memberships")
+}
+
+// ============================================
+// CRM Models
+// ============================================
+
+model Contact {
+  id              String               @id @default(uuid())
+  organizationId  String
+  phone           String
+  phoneCountryCode String?
+  email           String?
+  firstName       String?
+  lastName        String?
+  avatarUrl       String?
+  lifecycleStage  ContactLifecycleStage @default(SUBSCRIBER)
+  source          ContactSource         @default(MANUAL)
+  customFields    Json                  @default("{}")
+  lastActivityAt  DateTime?
+  lastMessageAt   DateTime?
+  assignedToId    String?
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+
+  // Relations
+  organization  Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignedTo    User?              @relation("AssignedContacts", fields: [assignedToId], references: [id])
+  tags          ContactTagMapping[]
+  conversations Conversation[]
+  activities    ContactActivity[]
+
+  @@unique([organizationId, phone])
+  @@index([organizationId])
+  @@index([phone])
+  @@index([email])
+  @@map("contacts")
+}
+
+model ContactTag {
+  id             String   @id @default(uuid())
+  organizationId String
+  name           String
+  color          String   @default("#6366f1")
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contacts     ContactTagMapping[]
+
+  @@unique([organizationId, name])
+  @@map("contact_tags")
+}
+
+model ContactTagMapping {
+  id        String   @id @default(uuid())
+  contactId String
+  tagId     String
+  createdAt DateTime @default(now())
+
+  // Relations
+  contact Contact    @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  tag     ContactTag @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@unique([contactId, tagId])
+  @@map("contact_tag_mappings")
+}
+
+model ContactActivity {
+  id          String       @id @default(uuid())
+  contactId   String
+  type        ActivityType
+  title       String
+  description String?
+  metadata    Json?
+  performedById String?
+  createdAt   DateTime     @default(now())
+
+  // Relations
+  contact     Contact @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  performedBy User?   @relation(fields: [performedById], references: [id])
+
+  @@index([contactId])
+  @@map("contact_activities")
+}
+
+// ============================================
+// Conversation & Messaging Models
+// ============================================
+
+model Conversation {
+  id                 String             @id @default(uuid())
+  organizationId     String
+  contactId          String
+  channel            ConversationChannel @default(WHATSAPP)
+  status             ConversationStatus  @default(OPEN)
+  assignedToId       String?
+  lastMessageAt      DateTime?
+  lastMessagePreview String?
+  unreadCount        Int                @default(0)
+  metadata           Json?
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  // Relations
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contact          Contact      @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  assignedTo       User?        @relation("AssignedConversations", fields: [assignedToId], references: [id])
+  messages         Message[]
+  flowExecutions   FlowExecution[]
+
+  @@index([organizationId])
+  @@index([contactId])
+  @@index([status])
+  @@map("conversations")
+}
+
+model Message {
+  id             String            @id @default(uuid())
+  conversationId String
+  direction      MessageDirection
+  contentType    MessageContentType
+  content        Json
+  status         MessageStatus     @default(PENDING)
+  sentAt         DateTime?
+  deliveredAt    DateTime?
+  readAt         DateTime?
+  failedReason   String?
+  externalId     String?           // WhatsApp message ID
+  metadata       Json?
+  sentById       String?
+  isFromBot      Boolean           @default(false)
+  createdAt      DateTime          @default(now())
+  updatedAt      DateTime          @updatedAt
+
+  // Relations
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  sentBy       User?        @relation(fields: [sentById], references: [id])
+
+  @@index([conversationId])
+  @@index([externalId])
+  @@map("messages")
+}
+
+// ============================================
+// Chatbot Models
+// ============================================
+
+model ChatbotFlow {
+  id             String   @id @default(uuid())
+  organizationId String
+  name           String
+  description    String?
+  isActive       Boolean  @default(false)
+  trigger        Json
+  nodes          Json     @default("[]")
+  edges          Json     @default("[]")
+  variables      Json     @default("[]")
+  totalTriggered Int      @default(0)
+  totalCompleted Int      @default(0)
+  totalHandoffs  Int      @default(0)
+  lastTriggeredAt DateTime?
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  // Relations
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  executions     FlowExecution[]
+
+  @@index([organizationId])
+  @@map("chatbot_flows")
+}
+
+model FlowExecution {
+  id             String   @id @default(uuid())
+  flowId         String
+  conversationId String
+  currentNodeId  String
+  variables      Json     @default("{}")
+  inputBuffer    String?
+  retryCount     Int      @default(0)
+  status         FlowExecutionStatus @default(ACTIVE)
+  startedAt      DateTime @default(now())
+  lastNodeAt     DateTime @default(now())
+  completedAt    DateTime?
+
+  // Relations
+  flow         ChatbotFlow  @relation(fields: [flowId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@index([conversationId])
+  @@map("flow_executions")
+}
+
+// ============================================
+// WhatsApp Models
+// ============================================
+
+model WhatsAppAccount {
+  id                 String               @id @default(uuid())
+  organizationId     String
+  phoneNumberId      String               @unique
+  phoneNumber        String
+  displayName        String
+  businessId         String
+  accessToken        String               // Should be encrypted
+  webhookVerifyToken String
+  isActive           Boolean              @default(true)
+  qualityRating      String?
+  messagingLimit     Int?
+  status             WhatsAppAccountStatus @default(CONNECTED)
+  createdAt          DateTime             @default(now())
+  updatedAt          DateTime             @updatedAt
+
+  // Relations
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  templates    WhatsAppTemplate[]
+
+  @@index([organizationId])
+  @@map("whatsapp_accounts")
+}
+
+model WhatsAppTemplate {
+  id                String         @id @default(uuid())
+  organizationId    String
+  whatsappAccountId String
+  templateId        String
+  name              String
+  language          String
+  category          TemplateCategory
+  status            TemplateStatus @default(PENDING)
+  components        Json
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+
+  // Relations
+  organization    Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  whatsappAccount WhatsAppAccount  @relation(fields: [whatsappAccountId], references: [id], onDelete: Cascade)
+  broadcasts      BroadcastTemplate[]
+
+  @@unique([whatsappAccountId, templateId])
+  @@map("whatsapp_templates")
+}
+
+model Broadcast {
+  id              String          @id @default(uuid())
+  organizationId  String
+  name            String
+  status          BroadcastStatus @default(DRAFT)
+  totalRecipients Int             @default(0)
+  sent            Int             @default(0)
+  delivered       Int             @default(0)
+  read            Int             @default(0)
+  failed          Int             @default(0)
+  scheduledAt     DateTime?
+  startedAt       DateTime?
+  completedAt     DateTime?
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Relations
+  organization Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  templates    BroadcastTemplate[]
+
+  @@index([organizationId])
+  @@map("broadcasts")
+}
+
+model BroadcastTemplate {
+  id          String @id @default(uuid())
+  broadcastId String
+  templateId  String
+  parameters  Json   @default("{}")
+
+  // Relations
+  broadcast Broadcast        @relation(fields: [broadcastId], references: [id], onDelete: Cascade)
+  template  WhatsAppTemplate @relation(fields: [templateId], references: [id])
+
+  @@map("broadcast_templates")
+}
+
+// ============================================
+// Sentiment Analysis Models
+// ============================================
+
+model SentimentConfig {
+  id              String          @id @default(uuid())
+  organizationId  String
+  isActive        Boolean         @default(true)
+  keywords        String[]
+  brandNames      String[]
+  competitors     String[]
+  sources         String[]
+  alertThreshold  Float           @default(0.3)
+  reportFrequency ReportFrequency @default(WEEKLY)
+  createdAt       DateTime        @default(now())
+  updatedAt       DateTime        @updatedAt
+
+  // Relations
+  organization Organization       @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  mentions     SentimentMention[]
+  reports      SentimentReport[]
+  alerts       SentimentAlert[]
+
+  @@map("sentiment_configs")
+}
+
+model SentimentMention {
+  id               String        @id @default(uuid())
+  organizationId   String
+  configId         String
+  source           String
+  externalId       String
+  authorName       String
+  authorHandle     String?
+  authorProfileUrl String?
+  content          String
+  url              String
+  sentiment        SentimentType
+  sentimentScore   Float
+  keywords         String[]
+  likes            Int           @default(0)
+  shares           Int           @default(0)
+  comments         Int           @default(0)
+  views            Int?
+  publishedAt      DateTime
+  analyzedAt       DateTime      @default(now())
+  createdAt        DateTime      @default(now())
+
+  // Relations
+  config SentimentConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@index([configId])
+  @@index([publishedAt])
+  @@map("sentiment_mentions")
+}
+
+model SentimentReport {
+  id             String          @id @default(uuid())
+  organizationId String
+  configId       String
+  reportType     ReportFrequency
+  periodStart    DateTime
+  periodEnd      DateTime
+  metrics        Json
+  topMentionIds  String[]
+  pdfUrl         String?
+  createdAt      DateTime        @default(now())
+
+  // Relations
+  organization Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  config       SentimentConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@index([configId])
+  @@map("sentiment_reports")
+}
+
+model SentimentAlert {
+  id             String    @id @default(uuid())
+  organizationId String
+  configId       String
+  alertType      String
+  title          String
+  message        String
+  metadata       Json?
+  isRead         Boolean   @default(false)
+  isResolved     Boolean   @default(false)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  // Relations
+  config SentimentConfig @relation(fields: [configId], references: [id], onDelete: Cascade)
+
+  @@index([configId])
+  @@map("sentiment_alerts")
+}
+
+// ============================================
+// Enums
+// ============================================
+
+enum PlanType {
+  FREE
+  STARTER
+  PROFESSIONAL
+  ENTERPRISE
+}
+
+enum UserRole {
+  OWNER
+  ADMIN
+  MANAGER
+  AGENT
+}
+
+enum ContactLifecycleStage {
+  SUBSCRIBER
+  LEAD
+  QUALIFIED
+  OPPORTUNITY
+  CUSTOMER
+  EVANGELIST
+  OTHER
+}
+
+enum ContactSource {
+  WHATSAPP
+  MANUAL
+  IMPORT
+  API
+  WEBSITE
+}
+
+enum ActivityType {
+  NOTE
+  EMAIL_SENT
+  EMAIL_OPENED
+  MESSAGE_SENT
+  MESSAGE_RECEIVED
+  STAGE_CHANGED
+  TAG_ADDED
+  TAG_REMOVED
+  ASSIGNED
+  CUSTOM
+}
+
+enum ConversationChannel {
+  WHATSAPP
+  SMS
+  EMAIL
+  WEBCHAT
+}
+
+enum ConversationStatus {
+  OPEN
+  PENDING
+  RESOLVED
+  CLOSED
+}
+
+enum MessageDirection {
+  INBOUND
+  OUTBOUND
+}
+
+enum MessageContentType {
+  TEXT
+  IMAGE
+  VIDEO
+  AUDIO
+  DOCUMENT
+  LOCATION
+  CONTACT
+  TEMPLATE
+  INTERACTIVE
+}
+
+enum MessageStatus {
+  PENDING
+  SENT
+  DELIVERED
+  READ
+  FAILED
+}
+
+enum FlowExecutionStatus {
+  ACTIVE
+  WAITING_INPUT
+  COMPLETED
+  HANDOFF
+  FAILED
+}
+
+enum WhatsAppAccountStatus {
+  CONNECTED
+  DISCONNECTED
+  PENDING_VERIFICATION
+  BANNED
+}
+
+enum TemplateCategory {
+  UTILITY
+  MARKETING
+  AUTHENTICATION
+}
+
+enum TemplateStatus {
+  APPROVED
+  PENDING
+  REJECTED
+}
+
+enum BroadcastStatus {
+  DRAFT
+  SCHEDULED
+  IN_PROGRESS
+  COMPLETED
+  CANCELLED
+}
+
+enum SentimentType {
+  POSITIVE
+  NEGATIVE
+  NEUTRAL
+}
+
+enum ReportFrequency {
+  DAILY
+  WEEKLY
+  MONTHLY
+}
